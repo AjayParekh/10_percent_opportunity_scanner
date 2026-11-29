@@ -93,13 +93,10 @@ def init_tracker():
         id INTEGER PRIMARY KEY AUTOINCREMENT, date_logged TEXT, ticker TEXT, 
         entry_price REAL, target_price REAL, status TEXT, days_active INTEGER, snapshot_json TEXT
     )''')
-    
-    # Safely add achieved_date column if upgrading from an older version
     try:
         conn.execute("ALTER TABLE tracker ADD COLUMN achieved_date TEXT")
     except sqlite3.OperationalError:
-        pass # Column already exists
-        
+        pass 
     conn.commit()
     conn.close()
 
@@ -183,9 +180,10 @@ with tab1:
         for idx, (_, row) in enumerate(top_3.iterrows()):
             current_price = row['price']
             target = row['target']
+            stock_group = row.get('group', 'T') # Pull from DB
             
             with cols[idx]:
-                st.metric(label=f"**{row['ticker']}** ({row['sector']})", value=f"₹{current_price:.2f}", delta=f"Target: ₹{target:.2f}")
+                st.metric(label=f"**{row['ticker']}** [{stock_group} Group] | {row['sector']}", value=f"₹{current_price:.2f}", delta=f"Target: ₹{target:.2f}")
                 
                 bv_display = row.get('book_value', 0.0)
                 st.caption(f"**Score:** {row['score']}/18 | **P/B:** {row['pb']} | **BV:** ₹{bv_display:.2f} | **Drop:** {row['drop_52w']}")
@@ -204,7 +202,8 @@ with tab1:
                     snapshot = {
                         "score": int(row['score']), "pe": row['pe'], "pb": row['pb'], 
                         "book_value": bv_display, "roe": row['roe'], "drop_52w": row['drop_52w'],
-                        "sector": row['sector'] # Adding sector to snapshot JSON
+                        "sector": row['sector'],
+                        "group": stock_group
                     }
                     conn = sqlite3.connect(TRACKER_FILE)
                     c = conn.cursor()
@@ -226,11 +225,12 @@ with tab1:
         st.markdown("<hr style='margin:1.5em 0;'>", unsafe_allow_html=True)
         st.markdown(f"### 📋 Full Scanned Matrix - {selected_sector} (Top 100)")
         
-        display_cols = [col for col in ['ticker', 'sector', 'price', 'pe', 'pb', 'book_value', 'roe', 'drop_52w', 'score'] if col in filtered_df.columns]
+        # Show Group and Sector as separate columns
+        cols_to_show = ['ticker', 'group', 'sector', 'price', 'pe', 'pb', 'book_value', 'roe', 'drop_52w', 'score']
+        display_cols = [col for col in cols_to_show if col in filtered_df.columns]
         
-        # Renaming Sector to Company Group / Sector as requested
         display_df = filtered_df[display_cols].head(100).copy()
-        display_df = display_df.rename(columns={'sector': 'Company Group / Sector'})
+        display_df = display_df.rename(columns={'group': 'Company Group', 'sector': 'Sector'})
         
         st.dataframe(display_df, use_container_width=True, hide_index=True)
 
@@ -244,6 +244,9 @@ with tab2:
     if tracker_df.empty:
         st.info("No picks saved yet. Go to the Live Scanner and click 'Track'.")
     else:
+        # Create a lookup dictionary to fix "N/A" for older records
+        df_dict = df.set_index('ticker').to_dict('index') if not df.empty else {}
+        
         display_rows = []
         for _, row in tracker_df.iterrows():
             live_price = get_live_price(row['ticker'])
@@ -266,27 +269,37 @@ with tab2:
             else:
                 status = "⏳ In Progress" if row['status'] == 'Pending' else row['status']
                 
-            # Fallback for old achieved records missing the exact date
             if status == "✅ Achieved!" and not achieved_date:
                 log_date = datetime.strptime(row['date_logged'], "%Y-%m-%d")
                 achieved_date = (log_date + timedelta(days=int(row['days_active']))).strftime("%Y-%m-%d (Est)")
                 
+            # Fallback to lookup live data if older record has N/A
+            live_meta = df_dict.get(row['ticker'], {})
+            
             try:
                 snap = json.loads(row['snapshot_json'])
                 entry_score = snap.get('score', 'N/A')
-                entry_pe = snap.get('pe', 'N/A') # NEW
-                entry_sector = snap.get('sector', 'N/A') # NEW
+                entry_pe = snap.get('pe', 'N/A')
                 entry_pb = snap.get('pb', 'N/A')
                 entry_bv = snap.get('book_value', 'N/A')
                 entry_roe = snap.get('roe', 'N/A')
+                
+                entry_group = snap.get('group', live_meta.get('group', 'N/A'))
+                entry_sector = snap.get('sector', live_meta.get('sector', 'N/A'))
+                
+                if entry_group == 'N/A' and live_meta.get('group'): entry_group = live_meta['group']
+                if entry_sector == 'N/A' and live_meta.get('sector'): entry_sector = live_meta['sector']
+
             except:
-                entry_score, entry_pe, entry_sector, entry_pb, entry_bv, entry_roe = 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A'
+                entry_score, entry_pe, entry_pb, entry_bv, entry_roe = 'N/A', 'N/A', 'N/A', 'N/A', 'N/A'
+                entry_group, entry_sector = 'N/A', 'N/A'
                 
             display_rows.append({
                 "Date Logged": row['date_logged'], 
-                "Achieved Date": achieved_date if achieved_date else "-", # NEW
+                "Achieved Date": achieved_date if achieved_date else "-", 
                 "Ticker": row['ticker'], 
-                "Company Group / Sector": entry_sector, # NEW
+                "Company Group": entry_group, # SEPARATED
+                "Sector": entry_sector,       # SEPARATED
                 "Entry": f"₹{row['entry_price']:.2f}",
                 "Target": f"₹{row['target_price']:.2f}", 
                 "Current": f"₹{current_price:.2f}",
@@ -294,7 +307,7 @@ with tab2:
                 "Days": days_active, 
                 "Status": status,
                 "Entry Score": entry_score,
-                "Entry P/E": entry_pe, # NEW
+                "Entry P/E": entry_pe,
                 "Entry P/B": entry_pb,
                 "Entry BV": entry_bv,
                 "Entry ROE": entry_roe
