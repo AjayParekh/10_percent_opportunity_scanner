@@ -3,7 +3,7 @@ import pandas as pd
 import sqlite3
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 import pytz
 from streamlit_autorefresh import st_autorefresh
 import requests
@@ -93,6 +93,13 @@ def init_tracker():
         id INTEGER PRIMARY KEY AUTOINCREMENT, date_logged TEXT, ticker TEXT, 
         entry_price REAL, target_price REAL, status TEXT, days_active INTEGER, snapshot_json TEXT
     )''')
+    
+    # Safely add achieved_date column if upgrading from an older version
+    try:
+        conn.execute("ALTER TABLE tracker ADD COLUMN achieved_date TEXT")
+    except sqlite3.OperationalError:
+        pass # Column already exists
+        
     conn.commit()
     conn.close()
 
@@ -196,7 +203,8 @@ with tab1:
                 if st.button(f"💾 Track {row['ticker']}", key=f"btn_{row['ticker']}"):
                     snapshot = {
                         "score": int(row['score']), "pe": row['pe'], "pb": row['pb'], 
-                        "book_value": bv_display, "roe": row['roe'], "drop_52w": row['drop_52w']
+                        "book_value": bv_display, "roe": row['roe'], "drop_52w": row['drop_52w'],
+                        "sector": row['sector'] # Adding sector to snapshot JSON
                     }
                     conn = sqlite3.connect(TRACKER_FILE)
                     c = conn.cursor()
@@ -219,7 +227,12 @@ with tab1:
         st.markdown(f"### 📋 Full Scanned Matrix - {selected_sector} (Top 100)")
         
         display_cols = [col for col in ['ticker', 'sector', 'price', 'pe', 'pb', 'book_value', 'roe', 'drop_52w', 'score'] if col in filtered_df.columns]
-        st.dataframe(filtered_df[display_cols].head(100), use_container_width=True, hide_index=True)
+        
+        # Renaming Sector to Company Group / Sector as requested
+        display_df = filtered_df[display_cols].head(100).copy()
+        display_df = display_df.rename(columns={'sector': 'Company Group / Sector'})
+        
+        st.dataframe(display_df, use_container_width=True, hide_index=True)
 
 # --- 7. TAB 2: PERFORMANCE TRACKER ---
 with tab2:
@@ -240,9 +253,12 @@ with tab2:
             return_pct = ((current_price - row['entry_price']) / row['entry_price']) * 100 if row['entry_price'] > 0 else 0
             
             status_updated = False
+            achieved_date = row.get('achieved_date') if pd.notna(row.get('achieved_date')) else None
+            
             if current_price >= row['target_price'] and row['status'] == 'Pending':
+                achieved_date = datetime.now().strftime("%Y-%m-%d")
                 conn = sqlite3.connect(TRACKER_FILE)
-                conn.execute("UPDATE tracker SET status='Achieved', days_active=? WHERE id=?", (days_active, row['id']))
+                conn.execute("UPDATE tracker SET status='Achieved', days_active=?, achieved_date=? WHERE id=?", (days_active, achieved_date, row['id']))
                 conn.commit()
                 conn.close()
                 status = "✅ Achieved!"
@@ -250,18 +266,27 @@ with tab2:
             else:
                 status = "⏳ In Progress" if row['status'] == 'Pending' else row['status']
                 
+            # Fallback for old achieved records missing the exact date
+            if status == "✅ Achieved!" and not achieved_date:
+                log_date = datetime.strptime(row['date_logged'], "%Y-%m-%d")
+                achieved_date = (log_date + timedelta(days=int(row['days_active']))).strftime("%Y-%m-%d (Est)")
+                
             try:
                 snap = json.loads(row['snapshot_json'])
                 entry_score = snap.get('score', 'N/A')
+                entry_pe = snap.get('pe', 'N/A') # NEW
+                entry_sector = snap.get('sector', 'N/A') # NEW
                 entry_pb = snap.get('pb', 'N/A')
                 entry_bv = snap.get('book_value', 'N/A')
                 entry_roe = snap.get('roe', 'N/A')
             except:
-                entry_score, entry_pb, entry_bv, entry_roe = 'N/A', 'N/A', 'N/A', 'N/A'
+                entry_score, entry_pe, entry_sector, entry_pb, entry_bv, entry_roe = 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A'
                 
             display_rows.append({
                 "Date Logged": row['date_logged'], 
+                "Achieved Date": achieved_date if achieved_date else "-", # NEW
                 "Ticker": row['ticker'], 
+                "Company Group / Sector": entry_sector, # NEW
                 "Entry": f"₹{row['entry_price']:.2f}",
                 "Target": f"₹{row['target_price']:.2f}", 
                 "Current": f"₹{current_price:.2f}",
@@ -269,6 +294,7 @@ with tab2:
                 "Days": days_active, 
                 "Status": status,
                 "Entry Score": entry_score,
+                "Entry P/E": entry_pe, # NEW
                 "Entry P/B": entry_pb,
                 "Entry BV": entry_bv,
                 "Entry ROE": entry_roe
