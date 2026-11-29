@@ -171,7 +171,6 @@ with tab1:
 
         filtered_df = filtered_df.copy()
         
-        # Fallback if DB hasn't been updated with 'group' yet
         if 'group' not in filtered_df.columns:
             filtered_df['group'] = 'N/A'
 
@@ -230,7 +229,6 @@ with tab1:
         st.markdown("<hr style='margin:1.5em 0;'>", unsafe_allow_html=True)
         st.markdown(f"### 📋 Full Scanned Matrix - {selected_sector} (Top 100)")
         
-        # Show Group and Sector as separate columns
         cols_to_show = ['ticker', 'group', 'sector', 'price', 'pe', 'pb', 'book_value', 'roe', 'drop_52w', 'score']
         display_cols = [col for col in cols_to_show if col in filtered_df.columns]
         
@@ -249,7 +247,6 @@ with tab2:
     if tracker_df.empty:
         st.info("No picks saved yet. Go to the Live Scanner and click 'Track'.")
     else:
-        # Create a lookup dictionary to fix "N/A" for older records
         df_dict = df.set_index('ticker').to_dict('index') if not df.empty else {}
         
         display_rows = []
@@ -278,7 +275,17 @@ with tab2:
                 log_date = datetime.strptime(row['date_logged'], "%Y-%m-%d")
                 achieved_date = (log_date + timedelta(days=int(row['days_active']))).strftime("%Y-%m-%d (Est)")
                 
-            # Fallback to lookup live data if older record has N/A
+            # Calculate Achieved in days
+            achieved_in_days = "-"
+            if status == "✅ Achieved!":
+                try:
+                    clean_date = str(achieved_date).replace(" (Est)", "")
+                    acc_dt = datetime.strptime(clean_date, "%Y-%m-%d")
+                    log_dt = datetime.strptime(str(row['date_logged']), "%Y-%m-%d")
+                    achieved_in_days = (acc_dt - log_dt).days
+                except:
+                    achieved_in_days = row['days_active']
+
             live_meta = df_dict.get(row['ticker'], {})
             
             try:
@@ -289,28 +296,31 @@ with tab2:
                 entry_bv = snap.get('book_value', 'N/A')
                 entry_roe = snap.get('roe', 'N/A')
                 
-                # Safely grab group and sector from snapshot, fallback to live DB
                 entry_group = snap.get('group')
-                if not entry_group: entry_group = live_meta.get('group', 'N/A')
+                if not entry_group or entry_group == 'N/A': 
+                    entry_group = live_meta.get('group', 'N/A')
                 
                 entry_sector = snap.get('sector')
-                if not entry_sector: entry_sector = live_meta.get('sector', 'N/A')
+                if not entry_sector or entry_sector == 'N/A': 
+                    entry_sector = live_meta.get('sector', 'N/A')
 
             except:
                 entry_score, entry_pe, entry_pb, entry_bv, entry_roe = 'N/A', 'N/A', 'N/A', 'N/A', 'N/A'
                 entry_group, entry_sector = 'N/A', 'N/A'
                 
+            # EXACT COLUMN ORDER AS REQUESTED
             display_rows.append({
-                "Date Logged": row['date_logged'], 
-                "Achieved Date": achieved_date if achieved_date else "-", 
-                "Ticker": row['ticker'], 
-                "Company Group": entry_group, 
-                "Sector": entry_sector,       
+                "Ticker": row['ticker'],
+                "Company Group": entry_group,
+                "Sector": entry_sector,
                 "Entry": f"₹{row['entry_price']:.2f}",
-                "Target": f"₹{row['target_price']:.2f}", 
+                "Target": f"₹{row['target_price']:.2f}",
                 "Current": f"₹{current_price:.2f}",
-                "Return": f"{return_pct:+.2f}%", 
-                "Days": days_active, 
+                "Return": f"{return_pct:+.2f}%",
+                "Date Logged": row['date_logged'],
+                "Achieved Date": achieved_date if achieved_date else "-",
+                "Days": days_active,
+                "Achieved in Days": achieved_in_days, # NEW COLUMN
                 "Status": status,
                 "Entry Score": entry_score,
                 "Entry P/E": entry_pe,
