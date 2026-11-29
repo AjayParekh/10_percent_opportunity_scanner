@@ -45,8 +45,16 @@ def get_companies():
                         companies.append({"ticker": ticker, "bse": bse_code, "market_cap": mc_val, "sector": sector})
         
         companies = sorted(companies, key=lambda x: x['market_cap'], reverse=True)
-        # UPDATED TO 5000 COMPANIES
-        return companies[:5000] 
+        top_companies = companies[:5000]
+        
+        # SAFE ADDITION: Assign BSE-style Groups (A, B, C, T) based on Market Cap Rank
+        for i, comp in enumerate(top_companies):
+            if i < 100: comp['group'] = 'A'
+            elif i < 250: comp['group'] = 'B'
+            elif i < 500: comp['group'] = 'C'
+            else: comp['group'] = 'T'
+            
+        return top_companies
     except Exception as e:
         print(f"Error fetching list: {e}")
         return []
@@ -55,6 +63,7 @@ def fetch_data(comp):
     ticker = comp['ticker']
     bse = comp['bse']
     sector = comp['sector']
+    group = comp.get('group', 'T') # Pull the new group
     annex_url = f"https://theannexure.com/company/{bse}.html"
     
     price, pe, pb, book_value, roe, drop_52w = 0.0, "N/A", "N/A", 0.0, "N/A", "N/A"
@@ -100,7 +109,8 @@ def fetch_data(comp):
     except Exception:
         pass
         
-    return {"ticker": ticker, "price": price, "pe": pe, "pb": pb, "book_value": book_value, "roe": roe, "drop_52w": drop_52w, "sector": sector}
+    # Return the group as well
+    return {"ticker": ticker, "price": price, "pe": pe, "pb": pb, "book_value": book_value, "roe": roe, "drop_52w": drop_52w, "sector": sector, "group": group}
 
 def calculate_score(row):
     score = 0
@@ -159,7 +169,6 @@ if __name__ == "__main__":
     print(f"Found Top {len(companies)} companies. Starting scrape...")
     
     results = []
-    # Increased workers slightly to handle 5000 companies faster
     with concurrent.futures.ThreadPoolExecutor(max_workers=25) as executor:
         results = list(executor.map(fetch_data, companies))
         
