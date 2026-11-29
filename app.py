@@ -170,6 +170,11 @@ with tab1:
         live_prices = get_bulk_live_prices(top_100_tickers)
 
         filtered_df = filtered_df.copy()
+        
+        # Fallback if DB hasn't been updated with 'group' yet
+        if 'group' not in filtered_df.columns:
+            filtered_df['group'] = 'N/A'
+
         filtered_df['price'] = filtered_df.apply(lambda r: live_prices.get(r['ticker'], r['price']), axis=1)
         filtered_df['target'] = filtered_df['price'] * 1.10
 
@@ -180,7 +185,7 @@ with tab1:
         for idx, (_, row) in enumerate(top_3.iterrows()):
             current_price = row['price']
             target = row['target']
-            stock_group = row.get('group', 'T') # Pull from DB
+            stock_group = row.get('group', 'T') 
             
             with cols[idx]:
                 st.metric(label=f"**{row['ticker']}** [{stock_group} Group] | {row['sector']}", value=f"₹{current_price:.2f}", delta=f"Target: ₹{target:.2f}")
@@ -284,11 +289,12 @@ with tab2:
                 entry_bv = snap.get('book_value', 'N/A')
                 entry_roe = snap.get('roe', 'N/A')
                 
-                entry_group = snap.get('group', live_meta.get('group', 'N/A'))
-                entry_sector = snap.get('sector', live_meta.get('sector', 'N/A'))
+                # Safely grab group and sector from snapshot, fallback to live DB
+                entry_group = snap.get('group')
+                if not entry_group: entry_group = live_meta.get('group', 'N/A')
                 
-                if entry_group == 'N/A' and live_meta.get('group'): entry_group = live_meta['group']
-                if entry_sector == 'N/A' and live_meta.get('sector'): entry_sector = live_meta['sector']
+                entry_sector = snap.get('sector')
+                if not entry_sector: entry_sector = live_meta.get('sector', 'N/A')
 
             except:
                 entry_score, entry_pe, entry_pb, entry_bv, entry_roe = 'N/A', 'N/A', 'N/A', 'N/A', 'N/A'
@@ -298,8 +304,8 @@ with tab2:
                 "Date Logged": row['date_logged'], 
                 "Achieved Date": achieved_date if achieved_date else "-", 
                 "Ticker": row['ticker'], 
-                "Company Group": entry_group, # SEPARATED
-                "Sector": entry_sector,       # SEPARATED
+                "Company Group": entry_group, 
+                "Sector": entry_sector,       
                 "Entry": f"₹{row['entry_price']:.2f}",
                 "Target": f"₹{row['target_price']:.2f}", 
                 "Current": f"₹{current_price:.2f}",
