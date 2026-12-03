@@ -247,7 +247,8 @@ with tab2:
     if tracker_df.empty:
         st.info("No picks saved yet. Go to the Live Scanner and click 'Track'.")
     else:
-        df_dict = df.set_index('ticker').to_dict('index') if not df.empty else {}
+        # THE FIX: Added .drop_duplicates(subset=['ticker']) to prevent the ValueError
+        df_dict = df.drop_duplicates(subset=['ticker']).set_index('ticker').to_dict('index') if not df.empty else {}
         
         display_rows = []
         for _, row in tracker_df.iterrows():
@@ -320,7 +321,7 @@ with tab2:
                 "Date Logged": row['date_logged'],
                 "Achieved Date": achieved_date if achieved_date else "-",
                 "Days": days_active,
-                "Achieved in Days": achieved_in_days, # NEW COLUMN
+                "Achieved in Days": achieved_in_days, 
                 "Status": status,
                 "Entry Score": entry_score,
                 "Entry P/E": entry_pe,
